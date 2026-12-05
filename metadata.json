@@ -1,0 +1,6 @@
+{
+  "name": "CGPA Calculator & Class-of-Degree Predictor",
+  "description": "NUC 5.00-scale academic planning tool, CGPA calculator, class-of-degree predictor, and graduation target solver for Nigerian university students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
