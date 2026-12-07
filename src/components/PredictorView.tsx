@@ -137,7 +137,6 @@ export function PredictorView({
         <h2 className={pageTitle}>What-if predictor</h2>
         <p className={`mt-1 text-sm ${muted}`}>
           Forecast your graduating CGPA with{' '}
-          <span className={mono}>(Qc + Gf × Ur) / (Uc + Ur)</span>
         </p>
       </div>
 

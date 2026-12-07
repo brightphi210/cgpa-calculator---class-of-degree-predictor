@@ -103,7 +103,6 @@ export function TargetSolverView({ userId, semesters, targets, onRefreshTargets 
         <h2 className={pageTitle}>Target solver</h2>
         <p className={`mt-1 text-sm ${muted}`}>
           The exact GPA needed over your remaining units:{' '}
-          <span className={mono}>Greq = (T × (Uc + Ur) − Qc) / Ur</span>
         </p>
       </div>
 

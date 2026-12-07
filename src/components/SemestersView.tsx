@@ -54,6 +54,16 @@ function currentSession(): string {
   return `${start}/${start + 1}`;
 }
 
+/** Session choices: next session down to 9 sessions back, plus the value being edited. */
+function sessionOptions(selected?: string): string[] {
+  const now = new Date();
+  const start = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  const list: string[] = [];
+  for (let y = start + 1; y >= start - 9; y--) list.push(`${y}/${y + 1}`);
+  if (selected && !list.includes(selected)) list.push(selected);
+  return list.sort((a, b) => b.localeCompare(a));
+}
+
 export function SemestersView({
   userId,
   semesters,
@@ -89,6 +99,7 @@ export function SemestersView({
   const [deleting, setDeleting] = useState(false);
 
   const summary = useMemo(() => cumulativeTotals(semesters), [semesters]);
+  const sessionChoices = useMemo(() => sessionOptions(semSession), [semSession]);
 
   const courseCodeCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -605,14 +616,16 @@ export function SemestersView({
             <form onSubmit={handleSaveSemester} className="mt-5 space-y-4">
               <div>
                 <label htmlFor="sem-session" className={labelCls}>Academic session</label>
-                <input
+                <select
                   id="sem-session"
-                  type="text"
                   value={semSession}
                   onChange={(e) => setSemSession(e.target.value)}
-                  placeholder="YYYY/YYYY"
                   className={`${inputCls} font-mono-num`}
-                />
+                >
+                  {sessionChoices.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>

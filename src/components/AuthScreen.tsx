@@ -1,6 +1,12 @@
-import { ArrowRight, Eye, EyeOff, GraduationCap, Info, Loader2, ShieldCheck } from 'lucide-react';
-import React, { useState } from 'react';
-import { ApiError, loginUser, registerUser } from '../lib/api';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, GraduationCap, Info, Loader2, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ApiError,
+  loginUser,
+  registerUser,
+  requestPasswordReset,
+  resendConfirmation,
+} from '../lib/api';
 import type { PublicUser, ThemeMode } from '../types/academic';
 
 interface AuthScreenProps {
@@ -10,13 +16,15 @@ interface AuthScreenProps {
   onAuthenticated: (user: PublicUser) => void | Promise<void>;
 }
 
+type Mode = 'login' | 'register' | 'forgot';
+
 const input =
   'h-12 w-full rounded-xl border border-neutral-800 bg-neutral-900/70 px-4 text-sm text-neutral-50 placeholder:text-neutral-500 outline-none transition focus:border-neutral-600 focus:ring-4 focus:ring-white/5 aria-[invalid=true]:border-red-500/70';
 const label = 'mb-2 block text-xs font-medium tracking-wide text-neutral-400';
 const fieldError = 'mt-1.5 text-xs font-medium text-red-400';
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<Mode>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,26 +34,62 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+
+  // Supabase redirects back with #error=... when an email link is expired or already used
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash.includes('error')) return;
+    const params = new URLSearchParams(hash.replace(/^#/, ''));
+    if (params.get('error_code') === 'otp_expired') {
+      setFormError(
+        'That email link has expired or was already used. Sign in if you already confirmed, or request a new link.',
+      );
+    } else if (params.get('error_description')) {
+      setFormError(params.get('error_description')!.replace(/\+/g, ' '));
+    }
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  }, []);
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const nameValid = fullName.trim().length >= 2;
   const passwordValid = mode === 'login' ? password.length > 0 : password.length >= 6;
-  const confirmValid = mode === 'login' || password === confirmPassword;
+  const confirmValid = mode !== 'register' || password === confirmPassword;
 
   const touch = (f: string) => setTouched((p) => ({ ...p, [f]: true }));
 
-  const switchMode = (next: 'login' | 'register') => {
+  const switchMode = (next: Mode) => {
     setMode(next);
     setFormError(null);
     setNotice(null);
+    setUnconfirmed(false);
     setTouched({});
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setTouched({ fullName: true, email: true, password: true, confirmPassword: true });
     setFormError(null);
     setNotice(null);
+    setUnconfirmed(false);
+
+    if (mode === 'forgot') {
+      setTouched({ email: true });
+      if (!emailValid) return;
+      setSubmitting(true);
+      try {
+        await requestPasswordReset(email);
+        setNotice(
+          "If an account exists for that email, we've sent a password reset link. Check your inbox and spam folder.",
+        );
+      } catch (err) {
+        setFormError(err instanceof ApiError ? err.message : 'Unable to send the reset email.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    setTouched({ fullName: true, email: true, password: true, confirmPassword: true });
     if (!emailValid || !passwordValid || (mode === 'register' && (!nameValid || !confirmValid))) {
       return;
     }
@@ -66,6 +110,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         setNotice(err.message);
       } else if (err instanceof ApiError) {
         setFormError(err.message);
+        setUnconfirmed(err.code === 'email_not_confirmed');
       } else {
         setFormError('Unable to complete authentication. Please try again.');
       }
@@ -73,6 +118,28 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setSubmitting(false);
     }
   };
+
+  const handleResend = async () => {
+    try {
+      await resendConfirmation(email);
+      setFormError(null);
+      setUnconfirmed(false);
+      setNotice('Confirmation email sent. Check your inbox (and spam folder).');
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Unable to resend the email.');
+    }
+  };
+
+  const title =
+    mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Create your account' : 'Reset your password';
+  const subtitle =
+    mode === 'login'
+      ? 'Sign in to continue to your workspace.'
+      : mode === 'register'
+        ? 'Start tracking your CGPA in under a minute.'
+        : "Enter your email and we'll send you a link to set a new password.";
+  const submitLabel =
+    mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Send reset link';
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-neutral-950 text-neutral-100 antialiased">
@@ -93,7 +160,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       </div>
 
       <div className="relative mx-auto flex min-h-screen max-w-6xl flex-col px-4 sm:px-6">
-        {/* Brand */}
         <header className="flex items-center gap-3 py-6">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-800 bg-neutral-900 text-emerald-400">
             <GraduationCap className="h-5 w-5" aria-hidden="true" />
@@ -104,7 +170,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         </header>
 
         <main className="grid flex-1 grid-cols-1 items-center gap-10 pb-12 lg:grid-cols-12 lg:gap-16">
-          {/* Hero */}
           <section className="lg:col-span-7">
             <span className="inline-flex items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/70 px-3 py-1 text-xs font-medium text-neutral-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
@@ -122,43 +187,42 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </p>
           </section>
 
-          {/* Auth card */}
           <section className="lg:col-span-5">
             <div className="rounded-3xl border border-neutral-800 bg-neutral-900/60 p-6 shadow-2xl shadow-black/50 backdrop-blur-xl sm:p-8">
               <div className="mb-6">
-                <h2 className="font-display text-xl font-semibold tracking-tight text-white">
-                  {mode === 'login' ? 'Welcome back' : 'Create your account'}
-                </h2>
-                <p className="mt-1 text-sm text-neutral-400">
-                  {mode === 'login'
-                    ? 'Sign in to continue to your workspace.'
-                    : 'Start tracking your CGPA in under a minute.'}
-                </p>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-white">{title}</h2>
+                <p className="mt-1 text-sm text-neutral-400">{subtitle}</p>
               </div>
 
-              <div
-                role="tablist"
-                aria-label="Account authentication mode"
-                className="grid grid-cols-2 gap-1 rounded-xl border border-neutral-800 bg-neutral-950/70 p-1"
+              {mode !== 'forgot' && (
+                <div
+                  role="tablist"
+                  aria-label="Account authentication mode"
+                  className="grid grid-cols-2 gap-1 rounded-xl border border-neutral-800 bg-neutral-950/70 p-1"
+                >
+                  {(['login', 'register'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="tab"
+                      aria-selected={mode === m}
+                      onClick={() => switchMode(m)}
+                      className={`h-10 rounded-lg text-sm font-medium transition ${mode === m
+                        ? 'bg-neutral-800 text-white shadow-sm'
+                        : 'text-neutral-500 hover:text-neutral-200'
+                        }`}
+                    >
+                      {m === 'login' ? 'Sign in' : 'Sign up'}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSubmit}
+                noValidate
+                className={`space-y-4 ${mode === 'forgot' ? '' : 'mt-6'}`}
               >
-                {(['login', 'register'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === m}
-                    onClick={() => switchMode(m)}
-                    className={`h-10 rounded-lg text-sm font-medium transition ${mode === m
-                      ? 'bg-neutral-800 text-white shadow-sm'
-                      : 'text-neutral-500 hover:text-neutral-200'
-                      }`}
-                  >
-                    {m === 'login' ? 'Sign in' : 'Sign up'}
-                  </button>
-                ))}
-              </div>
-
-              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
                 {mode === 'register' && (
                   <div>
                     <label htmlFor="auth-fullname" className={label}>
@@ -192,7 +256,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     onBlur={() => touch('email')}
-                    placeholder="student@university.edu.ng"
+                    placeholder="student@gmail.com"
                     aria-invalid={touched.email && !emailValid}
                     className={input}
                   />
@@ -201,43 +265,56 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   )}
                 </div>
 
-                <div>
-                  <label htmlFor="auth-password" className={label}>
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      onBlur={() => touch('password')}
-                      placeholder={mode === 'register' ? 'At least 6 characters' : 'Your password'}
-                      aria-invalid={touched.password && !passwordValid}
-                      className={`${input} pr-12`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((p) => !p)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-800 hover:text-neutral-200"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Eye className="h-4 w-4" aria-hidden="true" />
+                {mode !== 'forgot' && (
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <label htmlFor="auth-password" className="text-xs font-medium tracking-wide text-neutral-400">
+                        Password
+                      </label>
+                      {mode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => switchMode('forgot')}
+                          className="text-xs font-medium text-neutral-400 underline-offset-4 transition hover:text-white hover:underline"
+                        >
+                          Forgot password?
+                        </button>
                       )}
-                    </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        onBlur={() => touch('password')}
+                        placeholder={mode === 'register' ? 'At least 6 characters' : 'Your password'}
+                        aria-invalid={touched.password && !passwordValid}
+                        className={`${input} pr-12`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((p) => !p)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-800 hover:text-neutral-200"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    {touched.password && !passwordValid && (
+                      <p className={fieldError}>
+                        {mode === 'register'
+                          ? 'Password must be at least 6 characters.'
+                          : 'Please enter your password.'}
+                      </p>
+                    )}
                   </div>
-                  {touched.password && !passwordValid && (
-                    <p className={fieldError}>
-                      {mode === 'register'
-                        ? 'Password must be at least 6 characters.'
-                        : 'Please enter your password.'}
-                    </p>
-                  )}
-                </div>
+                )}
 
                 {mode === 'register' && (
                   <div>
@@ -291,7 +368,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     </>
                   ) : (
                     <>
-                      <span>{mode === 'login' ? 'Sign in' : 'Create account'}</span>
+                      <span>{submitLabel}</span>
                       <ArrowRight
                         className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
                         aria-hidden="true"
@@ -300,6 +377,38 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   )}
                 </button>
               </form>
+
+              {unconfirmed && (
+                <button
+                  type="button"
+                  onClick={handleResend}
+                  className="mt-3 w-full rounded-xl border border-neutral-700 py-2.5 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800"
+                >
+                  Resend confirmation email
+                </button>
+              )}
+
+              {mode === 'forgot' ? (
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="mt-5 flex w-full items-center justify-center gap-2 text-sm font-medium text-neutral-400 transition hover:text-white"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>Back to sign in</span>
+                </button>
+              ) : (
+                <p className="mt-5 text-center text-sm text-neutral-400">
+                  {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
+                    className="font-semibold text-white underline-offset-4 hover:underline"
+                  >
+                    {mode === 'login' ? 'Sign up' : 'Sign in'}
+                  </button>
+                </p>
+              )}
 
               <p className="mt-6 flex items-start gap-2 border-t border-neutral-800 pt-5 text-xs leading-relaxed text-neutral-500">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-neutral-400" aria-hidden="true" />

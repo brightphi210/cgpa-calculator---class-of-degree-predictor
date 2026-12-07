@@ -1,5 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 
+/** True when the page was opened from a password-reset email link (captured before the client clears the URL hash). */
+export const initialHashIsRecovery =
+    typeof window !== 'undefined' && /(^|[#&])type=recovery(&|$)/.test(window.location.hash);
+
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 

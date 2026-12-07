@@ -22,6 +22,7 @@ import { DisclaimerBanner } from './components/DisclaimerBanner';
 import { HelpView } from './components/HelpView';
 import { PredictorView } from './components/PredictorView';
 import { ReportsView } from './components/ReportsView';
+import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { SemestersView } from './components/SemestersView';
 import { TargetSolverView } from './components/TargetSolverView';
 import { ToastProvider, useToast } from './components/Toast';
@@ -33,7 +34,9 @@ import {
   getSemesters,
   getTargets,
   getThemePreference,
+  isRecoveryLink,
   logoutUser,
+  onPasswordRecovery,
   onSignedOut,
   setThemePreference,
 } from './lib/api';
@@ -75,6 +78,7 @@ function WorkspaceApp() {
   const [user, setUser] = useState<PublicUser | null>(null);
   const [activeRoute, setActiveRoute] = useState<AppRoute>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [recovering, setRecovering] = useState(() => isRecoveryLink());
 
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -144,6 +148,9 @@ function WorkspaceApp() {
   // Session ended elsewhere (expired token, other tab, account removed)
   useEffect(() => onSignedOut(resetWorkspace), [resetWorkspace]);
 
+  // Opened from a password-reset email
+  useEffect(() => onPasswordRecovery(() => setRecovering(true)), []);
+
   const handleAuthenticated = async (authedUser: PublicUser) => {
     setUser(authedUser);
     setActiveRoute('dashboard');
@@ -208,6 +215,17 @@ function WorkspaceApp() {
           <span>Loading workspace...</span>
         </div>
       </div>
+    );
+  }
+
+  if (recovering && user) {
+    return (
+      <ResetPasswordScreen
+        onDone={() => {
+          setRecovering(false);
+          showToast('Password updated.');
+        }}
+      />
     );
   }
 

@@ -11,7 +11,7 @@ import type {
   ThemeMode,
 } from '../types/academic';
 import { normalizeCourseCode } from './grading';
-import { supabase } from './Supabase';
+import { initialHashIsRecovery, supabase } from './Supabase';
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -86,18 +86,39 @@ export async function registerUser(input: {
   const { data, error } = await supabase.auth.signUp({
     email: input.email.trim().toLowerCase(),
     password: input.password,
-    options: { data: { full_name: input.fullName.trim() } },
+    options: {
+      data: { full_name: input.fullName.trim() },
+      emailRedirectTo: window.location.origin,
+    },
   });
+
   if (error) {
+    if (error.code === 'user_already_exists' || /already registered/i.test(error.message)) {
+      throw new ApiError(
+        'An account with this email already exists. Please sign in instead.',
+        'email_exists',
+      );
+    }
     throw new ApiError(error.message || 'Unable to create account.', error.code);
   }
-  // When "Confirm email" is enabled in Supabase, no session is returned until the link is clicked.
+
+  // Email already registered + "Confirm email" on: Supabase returns an obfuscated user
+  // with an empty identities array instead of an error.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new ApiError(
+      'An account with this email already exists. Please sign in instead.',
+      'email_exists',
+    );
+  }
+
+  // "Confirm email" on: no session is returned until the link is clicked.
   if (!data.session || !data.user) {
     throw new ApiError(
       'Account created. Check your email to confirm your address, then sign in.',
       'confirm_email',
     );
   }
+
   return toPublicUser(data.user);
 }
 
@@ -420,101 +441,52 @@ export async function deleteTarget(userId: string, targetId: string): Promise<vo
   if (error) raise(error, 'Failed to delete target.');
 }
 
-/* -------------------------------------------------------------------------- */
-/* Optional sample record (written to YOUR Supabase tables, not hard-coded UI) */
-/* -------------------------------------------------------------------------- */
-
-type DemoCourse = [code: string, title: string, unit: number, grade: LetterGrade];
-
-const DEMO_SEMESTERS: Array<{
-  session: string;
-  level: AcademicLevel;
-  term: SemesterTerm;
-  courses: DemoCourse[];
-}> = [
-    {
-      session: '2022/2023',
-      level: '100L',
-      term: '1st',
-      courses: [
-        ['CSC 101', 'Introduction to Computer Science', 3, 'B'],
-        ['MTH 101', 'Elementary Mathematics I', 3, 'A'],
-        ['PHY 101', 'General Physics I', 3, 'B'],
-        ['GST 111', 'Communication in English', 2, 'A'],
-        ['STA 111', 'Descriptive Statistics', 3, 'C'],
-      ],
-    },
-    {
-      session: '2022/2023',
-      level: '100L',
-      term: '2nd',
-      courses: [
-        ['CSC 102', 'Introduction to Programming', 3, 'A'],
-        ['MTH 102', 'Elementary Mathematics II', 3, 'B'],
-        ['PHY 102', 'General Physics II', 3, 'C'],
-        ['GST 112', 'Logic, Philosophy and Human Existence', 2, 'B'],
-      ],
-    },
-    {
-      session: '2023/2024',
-      level: '200L',
-      term: '1st',
-      courses: [
-        ['CSC 201', 'Computer Programming I', 3, 'B'],
-        ['MTH 201', 'Mathematical Methods I', 3, 'F'],
-        ['CSC 203', 'Discrete Structures', 3, 'A'],
-        ['CSC 205', 'Operating Systems I', 3, 'B'],
-      ],
-    },
-    {
-      session: '2023/2024',
-      level: '200L',
-      term: '2nd',
-      courses: [
-        ['CSC 202', 'Computer Programming II', 3, 'A'],
-        ['MTH 201', 'Mathematical Methods I', 3, 'C'],
-        ['CSC 204', 'Data Structures', 3, 'B'],
-        ['CSC 206', 'Computer Architecture', 3, 'A'],
-      ],
-    },
-  ];
-
-export async function loadDemoData(userId: string): Promise<SemesterWithCourses[]> {
-  const { error: wipeError } = await supabase.from('semesters').delete().eq('user_id', userId);
-  if (wipeError) raise(wipeError, 'Unable to reset existing semesters.');
-
-  const { data: inserted, error: semError } = await supabase
-    .from('semesters')
-    .insert(
-      DEMO_SEMESTERS.map((s) => ({
-        user_id: userId,
-        session: s.session,
-        level: s.level,
-        term: s.term,
-      })),
-    )
-    .select('id, session, level, term');
-  if (semError) raise(semError, 'Unable to create demo semesters.');
-
-  const idByKey = new Map(
-    (inserted ?? []).map((s) => [`${s.session}|${s.level}|${s.term}`, s.id as string]),
-  );
-
-  const courseRows = DEMO_SEMESTERS.flatMap((s) => {
-    const semesterId = idByKey.get(`${s.session}|${s.level}|${s.term}`);
-    if (!semesterId) return [];
-    return s.courses.map(([code, title, unit, grade]) => ({
-      user_id: userId,
-      semester_id: semesterId,
-      course_code: normalizeCourseCode(code),
-      course_title: title,
-      credit_unit: unit,
-      grade,
-    }));
+export async function resendConfirmation(email: string): Promise<void> {
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+    options: { emailRedirectTo: window.location.origin },
   });
+  if (error) {
+    throw new ApiError(error.message || 'Unable to resend the confirmation email.', error.code);
+  }
+}
 
-  const { error: courseError } = await supabase.from('courses').insert(courseRows);
-  if (courseError) raise(courseError, 'Unable to create demo courses.');
+/* -------------------------------------------------------------------------- */
+/* Password reset                                                             */
+/* -------------------------------------------------------------------------- */
 
-  return getSemesters(userId);
+/** True if this page load came from a password-reset email link. */
+export function isRecoveryLink(): boolean {
+  return initialHashIsRecovery;
+}
+
+/** Calls back when Supabase signals a password-recovery session. */
+export function onPasswordRecovery(callback: () => void): () => void {
+  const { data } = supabase.auth.onAuthStateChange((event) => {
+    if (event === 'PASSWORD_RECOVERY') callback();
+  });
+  return () => data.subscription.unsubscribe();
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+    redirectTo: window.location.origin,
+  });
+  if (error) {
+    if (error.code === 'over_email_send_rate_limit' || error.status === 429) {
+      throw new ApiError('Too many requests. Please wait a minute and try again.', error.code);
+    }
+    throw new ApiError(error.message || 'Unable to send the reset email.', error.code);
+  }
+}
+
+export async function updatePassword(newPassword: string): Promise<void> {
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) {
+    if (error.code === 'same_password') {
+      throw new ApiError('Your new password must be different from the old one.', error.code);
+    }
+    throw new ApiError(error.message || 'Unable to update your password.', error.code);
+  }
 }
